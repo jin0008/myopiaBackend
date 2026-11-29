@@ -162,6 +162,8 @@ model session {
   session_key String   @unique(map: "session_unique")
   user_id     String   @db.Uuid
   valid_until DateTime @db.Timestamp(6)
+  /// 무활동 만료(분). 비면 24시간. 사이트 관리자 세션만 30분.
+  idle_minutes Int?
   user        user     @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "session_user_fk")
 }
 
@@ -227,6 +229,9 @@ model user {
   id                      String                   @id(map: "user_pk") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   created_at              DateTime                 @default(now()) @db.Timestamp(6)
   is_site_admin           Boolean                  @default(false)
+  /// 연속 로그인 실패 수와 잠금 끝 시각(lib/loginLock).
+  login_failed_count      Int                      @default(0)
+  login_locked_until      DateTime?                @db.Timestamptz(6)
   /// 운영자가 앱 이용을 막은 때. 비어 있으면 정상. 로그인·토큰 갱신·앱 요청이 모두 막힌다.
   suspended_at            DateTime?                @db.Timestamptz(6)
   /// 정지 사유. 운영자 기록용이고 본인에게도 보여 준다.
@@ -632,6 +637,9 @@ model hospital_account {
   id                  String    @id(map: "hospital_account_pk") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email               String    @unique(map: "hospital_account_email_key")
   password_hash       String
+  /// 연속 로그인 실패 수와 잠금 끝 시각(lib/loginLock).
+  login_failed_count  Int       @default(0)
+  login_locked_until  DateTime? @db.Timestamptz(6)
   contact_name        String
   /// 상호. 병원이면 병원명, 안경점이면 안경점 이름이다. 칸 이름이 병원인
   /// 것은 안경점 가입 길이 없던 시절의 흔적이다.

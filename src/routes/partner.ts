@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { lockedMessage, lockedMinutesLeft, noteLoginFailure, noteLoginSuccess } from "../lib/loginLock";
 import fs from "fs";
 import path from "path";
 import express from "express";
@@ -231,10 +232,22 @@ router.post("/login", async (req, res) => {
   const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   const account = await prisma.hospital_account.findUnique({ where: { email } });
-  if (account == null || !(await bcrypt.compare(password, account.password_hash))) {
+  if (account == null) {
     res.status(401).json({ message: "wrong email or password" });
     return;
   }
+  // 잠긴 동안은 맞는 비밀번호도 받지 않는다(lib/loginLock).
+  const left = await lockedMinutesLeft("hospital_account", account.id);
+  if (left != null) {
+    res.status(423).json({ message: lockedMessage(left) });
+    return;
+  }
+  if (!(await bcrypt.compare(password, account.password_hash))) {
+    await noteLoginFailure("hospital_account", account.id, email, req.ip);
+    res.status(401).json({ message: "wrong email or password" });
+    return;
+  }
+  await noteLoginSuccess("hospital_account", account.id);
   const { token, expiresIn } = signPartnerToken(account.id);
   // 업종을 함께 낸다. 로그인 뒤 어디로 보낼지가 여기서 갈리는데, 이것
   // 하나 때문에 /me 를 한 번 더 부르면 그 호출이 실패할 때 로그인까지

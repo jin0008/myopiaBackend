@@ -7,6 +7,7 @@ import {
 } from "./session";
 import { ZodType } from "zod";
 import express from "express";
+import { adminIpRequired } from "./adminGuard";
 
 export function validateRequestBody(schema: ZodType) {
   return (
@@ -32,7 +33,7 @@ export const loginRequired: RequestHandler = async (req, res, next) => {
     res.sendStatus(401);
     return;
   }
-  refreshSession(authSession.id);
+  refreshSession(authSession).catch(() => {});
   req.authSession = authSession;
   next();
 };
@@ -85,6 +86,7 @@ hospitalAdminRequired.use(async (req, res, next) => {
 export const siteAdminRequired = express.Router();
 
 siteAdminRequired.use(loginRequired);
+siteAdminRequired.use(adminIpRequired);
 
 siteAdminRequired.use(async (req, res, next) => {
   const user = await prisma.user.findUnique({
