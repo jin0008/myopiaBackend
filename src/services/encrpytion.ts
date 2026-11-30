@@ -89,3 +89,8 @@ export async function decryptSymmetric(
 
   return plaintext.toString("utf-8");
 }
+
+/** 비어 있을 수 있는 칸(환자 생년월일 등). 비었으면 null. */
+export async function decryptOptional(ciphertext: Uint8Array | null): Promise<string | null> {
+  return ciphertext == null ? null : decryptSymmetric(ciphertext);
+}

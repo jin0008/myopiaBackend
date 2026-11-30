@@ -62,8 +62,9 @@ type Eye = zod.infer<typeof eyeSchema>;
 
 export const postSchema = zod.object({
   registration_number: zod.string().trim().min(1).max(50),
-  date_of_birth: zod.string().date(),
-  sex: zod.nativeEnum(sex),
+  // 새 환자는 비워도 된다(교수님 요청). 보호자가 앱에서 QR 을 연결할 때 채워진다.
+  date_of_birth: zod.string().date().nullish(),
+  sex: zod.nativeEnum(sex).nullish(),
   /** 신규 환자일 때만 쓴다. 없으면 의료인 기본값, 그것도 없으면 동아시아인. */
   ethnicity_id: zod.string().uuid().optional(),
   prescribed_on: zod
@@ -183,7 +184,7 @@ router.post(
       exists: true,
       patient: {
         id: patient.id,
-        date_of_birth: dateOnly(await decryptSymmetric(patient.encrypted_date_of_birth)),
+        date_of_birth: patient.encrypted_date_of_birth ? dateOnly(await decryptSymmetric(patient.encrypted_date_of_birth)) : null,
         sex: patient.sex,
         linked: await isLinked(patient.id),
       },
@@ -226,10 +227,14 @@ router.post("/", approvedProfessionalRequired, async (req, res) => {
   // KMS(암호화·복호화)는 트랜잭션 밖에서 한다. 안에서 부르면 왕복 동안 트랜잭션이
   // 열려 있다. 기존 환자면 생년월일만 풀어 대조하고, 새 환자일 때만 암호화한다.
   const existing = await prisma.patient.findUnique({ where: key });
+  // 기존 환자: 양쪽에 다 있는 값만 대조한다. 병원 기록에 비어 있고 이번에 적었으면 채운다.
+  let fill: { sex?: NonNullable<PostBody["sex"]>; dob?: string } = {};
   if (existing) {
     const mismatch: string[] = [];
-    if (dateOnly(await decryptSymmetric(existing.encrypted_date_of_birth)) !== d.date_of_birth) mismatch.push("date_of_birth");
-    if (existing.sex !== d.sex) mismatch.push("sex");
+    const stored = existing.encrypted_date_of_birth ? dateOnly(await decryptSymmetric(existing.encrypted_date_of_birth)) : null;
+    if (stored != null && d.date_of_birth && stored !== d.date_of_birth) mismatch.push("date_of_birth");
+    if (existing.sex != null && d.sex && existing.sex !== d.sex) mismatch.push("sex");
+    fill = { ...(stored == null && d.date_of_birth ? { dob: d.date_of_birth } : {}), ...(existing.sex == null && d.sex ? { sex: d.sex } : {}) };
     if (mismatch.length) {
       res.status(409).json({ message: "차트번호의 환자 정보와 생년월일·성별이 다릅니다.", code: "patient_mismatch", fields: mismatch.map((path) => ({ path, message: "등록된 환자 정보와 다릅니다." })) });
       return;
@@ -240,7 +245,8 @@ router.post("/", approvedProfessionalRequired, async (req, res) => {
     res.status(400).json({ message: "인종 기본값이 없습니다. 프로필에서 기본 인종을 정해 주세요.", code: "ethnicity_required", fields: [{ path: "ethnicity_id", message: "인종 기본값이 없습니다. 프로필에서 기본 인종을 정해 주세요." }] });
     return;
   }
-  const enc = existing ? null : await Promise.all([encryptSymmetric(d.registration_number), encryptSymmetric(d.date_of_birth)]);
+  const enc = existing ? null : await Promise.all([encryptSymmetric(d.registration_number), d.date_of_birth ? encryptSymmetric(d.date_of_birth) : null]);
+  const fillDob = fill.dob ? Uint8Array.from(await encryptSymmetric(fill.dob)) : null;
 
   const run = () =>
     prisma.$transaction(async (tx) => {
@@ -250,11 +256,11 @@ router.post("/", approvedProfessionalRequired, async (req, res) => {
         // 그 사이 같은 번호로 누가 먼저 만들었으면 유니크에 걸린다(P2002) - 아래에서 한 번 다시 돈다.
         patient = await tx.patient.create({
           data: {
-            sex: d.sex,
+            sex: d.sex ?? null,
             ethnicity_id: ethnicityId!,
             encrypted_registration_number: Uint8Array.from(enc![0]),
             registration_number_hash: hash,
-            encrypted_date_of_birth: Uint8Array.from(enc![1]),
+            encrypted_date_of_birth: enc![1] ? Uint8Array.from(enc![1]) : null,
             hospital_id: hp.hospital_id,
             creator_id: req.authSession!.user_id,
           },
@@ -270,6 +276,11 @@ router.post("/", approvedProfessionalRequired, async (req, res) => {
           hospitalId: hp.hospital_id,
           patientId: patient.id,
           newValue: { sex: patient.sex, ethnicity_id: patient.ethnicity_id, via: "prescription" },
+        });
+      } else if (fillDob || fill.sex) {
+        patient = await tx.patient.update({
+          where: { id: patient.id },
+          data: { ...(fillDob && { encrypted_date_of_birth: fillDob }), ...(fill.sex && { sex: fill.sex }) },
         });
       }
 
@@ -454,7 +465,7 @@ router.get("/:id", approvedProfessionalRequired, async (req, res) => {
     ...prescriptionDTO(r),
     patient: {
       registration_number: await decryptSymmetric(patient.encrypted_registration_number),
-      date_of_birth: dateOnly(await decryptSymmetric(patient.encrypted_date_of_birth)),
+      date_of_birth: patient.encrypted_date_of_birth ? dateOnly(await decryptSymmetric(patient.encrypted_date_of_birth)) : null,
       sex: patient.sex,
       linked: await isLinked(r.patient_id),
     },
