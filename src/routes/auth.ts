@@ -559,6 +559,7 @@ router.get("/user", loginRequired, async (req, res) => {
       is_site_admin: true,
       email: true,
       receive_email_updates: true,
+      seen_tips: true,
     },
   });
 
@@ -581,6 +582,23 @@ router.get("/user", loginRequired, async (req, res) => {
   const needs_consent = requiredTypes.some((t) => !agreedSet.has(t));
 
   res.json({ ...data, needs_consent, rx_pilot: isRxPilot(data) });
+});
+
+/**
+ * POST /auth/tips/:key — 새 기능 안내를 봤다고 적는다(다음부터 안 띄운다).
+ * 이름은 화면이 정한다. 아무 글이나 쌓이지 않게 모양과 개수만 막는다.
+ */
+router.post("/tips/:key", loginRequired, async (req, res) => {
+  const key = String(req.params.key);
+  if (!/^[a-z0-9_-]{1,40}$/.test(key)) {
+    res.sendStatus(400);
+    return;
+  }
+  await prisma.$executeRaw`
+    UPDATE "user" SET seen_tips = array_append(seen_tips, ${key})
+    WHERE id = ${req.authSession!.user_id}::uuid
+      AND NOT (${key} = ANY(seen_tips)) AND cardinality(seen_tips) < 100`;
+  res.sendStatus(204);
 });
 
 // Existing-user (re)consent. The signup flow already records consent, but
