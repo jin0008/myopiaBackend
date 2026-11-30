@@ -81,6 +81,7 @@ router.post("/passwordLogin", async (req, res) => {
     await nextLoginStep(
       auth.user.id,
       passwordPolicyError(password) != null,
+      req.body.keepSignedIn === true,
       req.body.deviceTokens,
     ),
   );
@@ -123,7 +124,7 @@ router.post("/googleLogin", async (req, res) => {
     return;
   }
 
-  res.json(await nextLoginStep(googleAuth.user.id, false, req.body.deviceTokens));
+  res.json(await nextLoginStep(googleAuth.user.id, false, req.body.keepSignedIn === true, req.body.deviceTokens));
 });
 
 /* ------------------------------------------------------------------ *
@@ -143,10 +144,11 @@ function loginTicketSecret(): string {
   return s;
 }
 
-type LoginTicket = { sub: string; pwWeak: boolean };
+/** keep: 첫 화면에서 고른 "로그인 상태 유지". 남은 단계를 거쳐 세션을 만들 때까지 티켓에 싣는다. */
+type LoginTicket = { sub: string; pwWeak: boolean; keep: boolean };
 
-function signLoginTicket(userId: string, pwWeak: boolean): string {
-  return jwt.sign({ pwWeak }, loginTicketSecret(), {
+function signLoginTicket(userId: string, pwWeak: boolean, keep: boolean): string {
+  return jwt.sign({ pwWeak, keep }, loginTicketSecret(), {
     subject: userId,
     audience: LOGIN_TICKET_AUD,
     expiresIn: LOGIN_TICKET_TTL,
@@ -160,7 +162,7 @@ function readLoginTicket(ticket: unknown): LoginTicket | null {
       audience: LOGIN_TICKET_AUD,
     }) as jwt.JwtPayload;
     if (typeof p.sub !== "string") return null;
-    return { sub: p.sub, pwWeak: p.pwWeak === true };
+    return { sub: p.sub, pwWeak: p.pwWeak === true, keep: p.keep === true };
   } catch {
     return null;
   }
@@ -198,25 +200,25 @@ function trustedDevice(tokens: unknown, userId: string, enabledAt: Date): boolea
   });
 }
 
-async function nextLoginStep(userId: string, pwWeak: boolean, deviceTokens?: unknown) {
+async function nextLoginStep(userId: string, pwWeak: boolean, keep: boolean, deviceTokens?: unknown) {
   // 관리자가 2단계 인증을 꺼 두었으면 비밀번호 규칙만 보고 들어오게 한다.
   if (!(await web2faEnabled())) {
-    if (pwWeak) return { next: "change_password" as const, ticket: signLoginTicket(userId, pwWeak) };
-    return { next: "signed_in" as const, ...(await generateSession(userId)) };
+    if (pwWeak) return { next: "change_password" as const, ticket: signLoginTicket(userId, pwWeak, keep) };
+    return { next: "signed_in" as const, ...(await generateSession(userId, keep)) };
   }
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
     select: { totp_enabled_at: true },
   });
   if (!pwWeak && user.totp_enabled_at != null && trustedDevice(deviceTokens, userId, user.totp_enabled_at)) {
-    return { next: "signed_in" as const, ...(await generateSession(userId)) };
+    return { next: "signed_in" as const, ...(await generateSession(userId, keep)) };
   }
   const next = pwWeak
     ? "change_password"
     : user.totp_enabled_at == null
       ? "setup_2fa"
       : "verify_2fa";
-  return { next, ticket: signLoginTicket(userId, pwWeak) };
+  return { next, ticket: signLoginTicket(userId, pwWeak, keep) };
 }
 
 const TICKET_EXPIRED = {
@@ -244,7 +246,7 @@ router.post("/login/password", async (req, res) => {
     where: { user_id: t.sub },
     data: { hash: await bcrypt.hash(newPassword, 12) },
   });
-  res.json(await nextLoginStep(t.sub, false));
+  res.json(await nextLoginStep(t.sub, false, t.keep));
 });
 
 /**
@@ -315,7 +317,7 @@ router.post("/2fa/setup/confirm", async (req, res) => {
     res.status(409).json({ message: "Two-factor authentication is already set up." });
     return;
   }
-  const session = await generateSession(t.sub);
+  const session = await generateSession(t.sub, t.keep);
   const enabled = await prisma.user.findUniqueOrThrow({
     where: { id: t.sub },
     select: { totp_enabled_at: true },
@@ -385,7 +387,7 @@ router.post("/2fa/verify", async (req, res) => {
     res.status(401).json({ message: "The code is not correct." });
     return;
   }
-  const session = await generateSession(t.sub);
+  const session = await generateSession(t.sub, t.keep);
   res.json({
     ...session,
     backupCodesLeft,
