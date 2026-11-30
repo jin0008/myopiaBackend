@@ -262,6 +262,8 @@ model user {
   /// 백업 코드의 sha256. 한 번 쓰면 빠진다.
   totp_backup_hashes      String[]                 @default([])
   receive_email_updates   Boolean                  @default(false)
+  /// 이미 본 새 기능 안내(팝업·화살표)의 이름. 계정마다 한 번만 띄우려고 서버에 둔다 - 의사들은 PC 를 여럿 쓴다.
+  seen_tips               String[]                 @default([])
   google_auth             google_auth?
   healthcare_professional healthcare_professional?
   measurement             measurement[]
