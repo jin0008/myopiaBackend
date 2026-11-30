@@ -1,4 +1,5 @@
 import express from "express";
+import { lockedMessage, lockedMinutesLeft, noteLoginFailure, noteLoginSuccess } from "../lib/loginLock";
 import { prescriptionDTO as hospitalPrescriptionDTO } from "./patientPrescription";
 import { AD_RADIUS_KM, AD_SLOTS } from "../lib/adSlots";
 import fs from "fs";
@@ -539,11 +540,19 @@ router.post("/auth/login", validateRequestBody(loginSchema), async (req, res) =>
     res.status(401).json({ error: "invalid credentials", code: "unauthorized" });
     return;
   }
+  // 잠긴 동안은 맞는 비밀번호도 받지 않는다(lib/loginLock).
+  const left = await lockedMinutesLeft("user", auth.user.id);
+  if (left != null) {
+    res.status(423).json({ error: lockedMessage(left), code: "locked" });
+    return;
+  }
   const ok = await bcrypt.compare(password, auth.hash);
   if (!ok) {
+    await noteLoginFailure("user", auth.user.id, id, req.ip);
     res.status(401).json({ error: "invalid credentials", code: "unauthorized" });
     return;
   }
+  await noteLoginSuccess("user", auth.user.id);
   const suspendedLogin = await suspensionMessage(auth.user.id);
   if (suspendedLogin != null) {
     res.status(403).json({ error: suspendedLogin, code: "suspended" });

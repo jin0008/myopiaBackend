@@ -42,6 +42,7 @@ import appDownloadRoutes from "./routes/appDownload";
 import { runPushReminders } from "./jobs/pushReminders";
 
 import { authLimiter, inquiryLimiter, lookupLimiter, smsLimiter } from "./lib/security";
+import { bulkViewWatch } from "./lib/adminGuard";
 
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
 import { Prisma } from "@prisma/client";
@@ -128,7 +129,7 @@ app.use("/refractive_error", refractiveErrorRoutes);
 app.use("/patient_k", patientKRoutes);
 // /patient 보다 먼저 - 거기의 GET /:patientId 가 "prescriptions" 를 잡는다.
 app.use("/patient/prescriptions", patientPrescriptionRoutes);
-app.use("/patient", patientRoutes);
+app.use("/patient", bulkViewWatch, patientRoutes);
 app.use("/user", userRoutes);
 app.use("/hospital", hospitalRoutes);
 app.use("/patient_treatment", patientTreatmentRoutes);

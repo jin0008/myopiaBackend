@@ -1,5 +1,6 @@
 import express from "express";
 import { isRxPilot } from "../lib/rxPilot";
+import { lockedMessage, lockedMinutesLeft, noteLoginFailure } from "../lib/loginLock";
 import bcrypt from "bcrypt";
 import prisma from "../lib/prisma";
 
@@ -21,7 +22,7 @@ import {
   VerificationError,
 } from "../services/emailVerification";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
-import { loginRequired, validateRequestBody } from "../lib/middlewares";
+import { loginRequired, siteAdminRequired, validateRequestBody } from "../lib/middlewares";
 import { CONSENT_VERSION, consentRows } from "../lib/consent";
 import { web2faEnabled } from "./security_setting";
 
@@ -62,8 +63,15 @@ router.post("/passwordLogin", async (req, res) => {
     return;
   }
 
+  // 잠긴 동안은 맞는 비밀번호도 받지 않는다(lib/loginLock).
+  const left = await lockedMinutesLeft("user", auth.user.id);
+  if (left != null) {
+    res.status(423).json({ message: lockedMessage(left) });
+    return;
+  }
   const match = await bcrypt.compare(password, auth.hash);
   if (!match) {
+    await noteLoginFailure("user", auth.user.id, username, req.ip);
     res.status(401).json({ message: "Invalid username or password" });
     return;
   }
@@ -107,6 +115,11 @@ router.post("/googleLogin", async (req, res) => {
 
   if (googleAuth == null) {
     res.status(401).json({ message: "Google account not associated" });
+    return;
+  }
+  const googleLeft = await lockedMinutesLeft("user", googleAuth.user.id);
+  if (googleLeft != null) {
+    res.status(423).json({ message: lockedMessage(googleLeft) });
     return;
   }
 
@@ -330,9 +343,15 @@ router.post("/2fa/verify", async (req, res) => {
     res.status(401).json(TICKET_EXPIRED);
     return;
   }
+  // 2단계 코드도 같은 계정 잠금으로 센다 - 비밀번호를 아는 사람이 6자리를 맞춰 보는 길이다.
+  const totpLeft = await lockedMinutesLeft("user", t.sub);
+  if (totpLeft != null) {
+    res.status(423).json({ message: lockedMessage(totpLeft) });
+    return;
+  }
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: t.sub },
-    select: { totp_secret: true, totp_last_step: true, totp_enabled_at: true },
+    select: { totp_secret: true, totp_last_step: true, totp_enabled_at: true, email: true },
   });
   if (user.totp_secret == null || user.totp_enabled_at == null) {
     res.status(409).json({ message: "Two-factor authentication is not set up." });
@@ -362,6 +381,7 @@ router.post("/2fa/verify", async (req, res) => {
     }
   }
   if (!ok) {
+    await noteLoginFailure("user", t.sub, `${user.email ?? t.sub} (2단계 코드)`, req.ip);
     res.status(401).json({ message: "The code is not correct." });
     return;
   }
@@ -378,15 +398,7 @@ router.post("/2fa/verify", async (req, res) => {
  * POST /auth/admin/users/:userId/2fa/reset — 폰과 백업 코드를 모두 잃은 사람.
  * 사이트 관리자만. 그 사람의 세션도 모두 끊고, 다음 로그인 때 다시 등록한다.
  */
-router.post("/admin/users/:userId/2fa/reset", loginRequired, async (req, res) => {
-  const me = await prisma.user.findUnique({
-    where: { id: req.authSession!.user_id },
-    select: { is_site_admin: true },
-  });
-  if (!me?.is_site_admin) {
-    res.sendStatus(403);
-    return;
-  }
+router.post("/admin/users/:userId/2fa/reset", siteAdminRequired, async (req, res) => {
   const userId = String(req.params.userId);
   const { count } = await prisma.user.updateMany({
     where: { id: userId },

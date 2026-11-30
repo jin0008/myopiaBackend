@@ -5,7 +5,9 @@ import { Prisma, audit_action, audit_status } from "@prisma/client";
 import prisma from "../lib/prisma";
 import {
   approvedProfessionalRequired,
+  loginRequired,
   siteAdminRequired,
+  validateRequestBody,
 } from "../lib/middlewares";
 import { isPatientInHospital } from "../lib/authorization";
 import { auditContextFromRequest, writeAuditLog } from "../services/audit";
@@ -104,6 +106,12 @@ router.get("/export", siteAdminRequired, async (req, res) => {
     res.status(400).json({ message: "invalid filters" });
     return;
   }
+  // 개인정보가 든 파일을 내려받을 때는 사유를 남긴다(IDX 내부관리규정).
+  const reason = typeof req.query.reason === "string" ? req.query.reason.trim().slice(0, 200) : "";
+  if (reason.length < 2) {
+    res.status(400).json({ message: "다운로드 사유를 입력해 주세요." });
+    return;
+  }
   const format = req.query.format === "xlsx" ? "xlsx" : "csv";
   const where = buildWhere(parsed.data);
 
@@ -121,7 +129,7 @@ router.get("/export", siteAdminRequired, async (req, res) => {
     action: "EXPORT",
     hospitalId: parsed.data.hospital_id ?? null,
     patientId: parsed.data.patient_id ?? null,
-    newValue: { format, filters: parsed.data, count: rows.length },
+    newValue: { reason, format, filters: parsed.data, count: rows.length },
   }).catch(console.error);
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -139,6 +147,49 @@ router.get("/export", siteAdminRequired, async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.send(toCsv(rows));
   }
+});
+
+/**
+ * POST /audit_log/download — 화면에서 만들어 내려받는 개인정보 파일(환자 차트 엑셀,
+ * 병원 전체 측정값 엑셀)의 사유를 남긴다. 파일은 브라우저가 만들기 때문에
+ * 서버가 알 길이 이것뿐이다 - 웹은 이 호출이 성공해야 파일을 만든다.
+ */
+const downloadSchema = zod.object({
+  reason: zod.string().trim().min(2).max(200),
+  kind: zod.enum(["patient_chart", "hospital_measurements"]),
+  patient_id: zod.string().uuid().optional(),
+  hospital_id: zod.string().uuid().optional(),
+  count: zod.number().int().nonnegative().optional(),
+});
+
+router.post("/download", loginRequired, validateRequestBody(downloadSchema), async (req, res) => {
+  const d = req.body as zod.infer<typeof downloadSchema>;
+  const userId = req.authSession!.user_id;
+  const [user, hp] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { is_site_admin: true } }),
+    prisma.healthcare_professional.findUnique({ where: { user_id: userId, approved: true } }),
+  ]);
+  const admin = user?.is_site_admin === true;
+  let allowed = false;
+  if (d.kind === "patient_chart" && d.patient_id) {
+    allowed = admin || (hp != null && (await isPatientInHospital(d.patient_id, hp.hospital_id)));
+  } else if (d.kind === "hospital_measurements" && d.hospital_id) {
+    allowed = admin;
+  }
+  if (!allowed) {
+    res.sendStatus(403);
+    return;
+  }
+  if (hp) req.healthcare_professional = hp;
+  await writeAuditLog({
+    ...auditContextFromRequest(req),
+    tableName: d.kind === "patient_chart" ? "patient" : "measurement",
+    action: "EXPORT",
+    patientId: d.patient_id ?? null,
+    hospitalId: d.hospital_id ?? null,
+    newValue: { reason: d.reason, kind: d.kind, count: d.count ?? null },
+  });
+  res.json({ ok: true });
 });
 
 // GET /audit_log/patient/:patientId — per-patient history (any approved pro).

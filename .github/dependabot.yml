@@ -1,0 +1,13 @@
+# 의존성 취약점·업데이트 알림 (IDX 내부관리규정 ⑨-7).
+# 보안 업데이트는 저장소 설정(Settings › Code security › Dependabot security updates)을
+# 켜면 따로 바로 올라온다. 아래는 일반 업데이트 - 한 달에 한 번, 작은 것은 한 PR 로 묶는다.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
