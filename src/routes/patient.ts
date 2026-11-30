@@ -10,7 +10,7 @@ import {
 } from "../lib/middlewares";
 import { audit_action, myopia_status, sex } from "@prisma/client";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
-import { decryptSymmetric, encryptSymmetric } from "../services/encrpytion";
+import { decryptSymmetric, encryptSymmetric, decryptOptional } from "../services/encrpytion";
 import { isPatientInHospital } from "../lib/authorization";
 import bcrypt from "bcrypt";
 import { hashRegistrationNumber } from "../lib/hash";
@@ -56,9 +56,7 @@ router.get("/", approvedProfessionalRequired, async (req, res) => {
       return Promise.all(
         patients.map(async ({ _count, ...patient }) => ({
           ...patient,
-          date_of_birth: await decryptSymmetric(
-            patient.encrypted_date_of_birth,
-          ),
+          date_of_birth: await decryptOptional(patient.encrypted_date_of_birth),
           registration_number: await decryptSymmetric(
             patient.encrypted_registration_number,
           ),
@@ -87,11 +85,11 @@ router.get("/", approvedProfessionalRequired, async (req, res) => {
           break;
         case "date_of_birth":
           comparatorFunction = (a, b) =>
-            multiplier * a.date_of_birth.localeCompare(b.date_of_birth);
+            multiplier * (a.date_of_birth ?? "").localeCompare(b.date_of_birth ?? "");
           break;
         case "sex":
           comparatorFunction = (a, b) =>
-            multiplier * a.sex.localeCompare(b.sex);
+            multiplier * (a.sex ?? "").localeCompare(b.sex ?? "");
           break;
         default:
           throw new Error("this should not happen");
@@ -614,7 +612,7 @@ router.get("/:patientId", loginRequired, async (req, res) => {
           })),
         parent_prescription: parentPrescriptions,
         parent_treatment: parentTreatments,
-        date_of_birth: await decryptSymmetric(data.encrypted_date_of_birth),
+        date_of_birth: await decryptOptional(data.encrypted_date_of_birth),
         registration_number: await decryptSymmetric(
           data.encrypted_registration_number,
         ),

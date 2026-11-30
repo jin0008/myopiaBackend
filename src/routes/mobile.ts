@@ -39,7 +39,7 @@ import {
   verifyCode,
   VerificationError,
 } from "../services/emailVerification";
-import { decryptSymmetric } from "../services/encrpytion";
+import { decryptOptional, decryptSymmetric, encryptSymmetric } from "../services/encrpytion";
 import { hashRegistrationNumber } from "../lib/hash";
 import { authorBlockFilter } from "../lib/blocks";
 import { notify } from "../lib/notify";
@@ -1134,12 +1134,13 @@ router.get("/children", requireMobileAuth, async (req, res) => {
 
   const webResults = await Promise.all(
     webChildren
-      .filter((up) => !appPatientIds.has(up.patient_id))
+      // 생년월일·성별이 빈 환자(처방전으로만 등록, 아직 연결 전)는 앱이 아이로 다룰 수 없어 뺀다.
+      .filter((up) => !appPatientIds.has(up.patient_id) && up.patient.encrypted_date_of_birth != null && up.patient.sex != null)
       .map(async (up) => {
         const p = up.patient;
         const [regNumber, dob] = await Promise.all([
           decryptSymmetric(p.encrypted_registration_number),
-          decryptSymmetric(p.encrypted_date_of_birth),
+          decryptSymmetric(p.encrypted_date_of_birth!),
         ]);
         return {
           childId: p.id,                     // patient_id used as the public child id
@@ -2221,6 +2222,10 @@ router.get("/children/:childId/progress", requireMobileAuth, async (req, res) =>
       res.status(404).json({ error: "child not found", code: "not_found" });
       return;
     }
+    if (p.encrypted_date_of_birth == null || p.sex == null) {
+      res.status(404).json({ error: "child has no date of birth", code: "not_found" });
+      return;
+    }
     const dob = dateOnly(await decryptSymmetric(p.encrypted_date_of_birth));
     child = { id: null, date_of_birth: new Date(dob), sex: p.sex };
   }
@@ -2795,9 +2800,11 @@ router.post(
     }
 
     // Verify DOB + sex match what the parent entered for the child.
-    const patientDOB = await decryptSymmetric(patient.encrypted_date_of_birth);
+    // 처방전으로만 등록해 비어 있는 칸은 이 등록번호 경로로는 채우지 않는다 - 번호만
+    // 알면 아무 아이나 붙일 수 있게 된다. 비어 있으면 맞춰 볼 수 없으니 불일치로 둔다.
+    const patientDOB = await decryptOptional(patient.encrypted_date_of_birth);
     const childDOB = serializeDateOnly(child.date_of_birth);
-    if (dateOnly(patientDOB) !== dateOnly(childDOB) || patient.sex !== child.sex) {
+    if (patientDOB == null || dateOnly(patientDOB) !== dateOnly(childDOB) || patient.sex !== child.sex) {
       res
         .status(404)
         .json({ error: "child does not match the record", code: "mismatch" });
@@ -2934,8 +2941,17 @@ router.post(
         ...("hospital" in r && r.hospital && { hospitalName: r.hospital.name, hospitalPhone: r.hospital.phone }),
       });
     }
-    const dob = dateOnly(await decryptSymmetric(r.invite.patient.encrypted_date_of_birth));
-    if (dob !== (req.body as { dateOfBirth: string }).dateOfBirth) return dobMismatch(res, r.invite);
+    const entered = (req.body as { dateOfBirth: string }).dateOfBirth;
+    const stored = await decryptOptional(r.invite.patient.encrypted_date_of_birth);
+    // 처방전을 생년월일 없이 발행했으면 맞춰 볼 것이 없다. 보호자가 넣은 날짜를 그대로
+    // 돌려주고, 연동할 때 고른 아이의 생년월일·성별로 병원 기록을 채운다(by-invite).
+    // 종이 QR 을 가진 사람이 곧 보호자라는 전제 - 연동 QR 자체가 일회용 비밀 토큰이다.
+    if (stored == null) {
+      res.json({ dateOfBirth: entered, sex: r.invite.patient.sex });
+      return;
+    }
+    const dob = dateOnly(stored);
+    if (dob !== entered) return dobMismatch(res, r.invite);
     res.json({ dateOfBirth: dob, sex: r.invite.patient.sex });
   },
 );
@@ -2969,20 +2985,23 @@ router.post(
 
     // 초대가 곧 병원의 확인이지만, 엉뚱한 아이에 붙이는 실수는 막는다.
     // 부모가 아이를 여럿 등록해 두고 잘못 고를 수 있다.
-    const patientDOB = await decryptSymmetric(
-      invite.patient.encrypted_date_of_birth,
-    );
+    const patientDOB = await decryptOptional(invite.patient.encrypted_date_of_birth);
     // 생년월일이 다르면 verify 와 같이 센다 - 아이를 날짜만 바꿔 여러 번 만들어
     // 대입하는 길을 막는다. 성별만 다른 것은 잘못 고른 것이라 세지 않는다.
-    if (dateOnly(patientDOB) !== serializeDateOnly(child.date_of_birth)) {
+    // 병원 기록에 비어 있는 칸은 맞춰 보지 않고 아래에서 이 아이의 값으로 채운다.
+    if (patientDOB != null && dateOnly(patientDOB) !== serializeDateOnly(child.date_of_birth)) {
       return dobMismatch(res, invite);
     }
-    if (invite.patient.sex !== child.sex) {
+    if (invite.patient.sex != null && invite.patient.sex !== child.sex) {
       return res.status(409).json({
         error: "child does not match the invited record",
         code: "mismatch",
       });
     }
+
+    // 트랜잭션 밖에서 암호화한다(KMS 호출이 트랜잭션 시간을 잡아먹지 않게).
+    const fillDob =
+      patientDOB == null ? Uint8Array.from(await encryptSymmetric(serializeDateOnly(child.date_of_birth))) : null;
 
     try {
       await prisma.$transaction(async (tx) => {
@@ -2993,6 +3012,18 @@ router.post(
         });
         if (claimed.count === 0) {
           throw new InviteAlreadyUsed();
+        }
+        // 생년월일·성별 없이 발행한 처방전이면 이 아이의 값으로 병원 기록을 채운다.
+        if (patientDOB == null || invite.patient.sex == null) {
+          await tx.patient.update({
+            where: { id: invite.patient_id },
+            data: {
+              ...(patientDOB == null && {
+                encrypted_date_of_birth: fillDob!,
+              }),
+              ...(invite.patient.sex == null && { sex: child.sex }),
+            },
+          });
         }
 
         await tx.child_hospital_link.create({

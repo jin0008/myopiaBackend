@@ -114,14 +114,16 @@ model password_auth {
 model patient {
   id                             String                           @id(map: "patient_pk") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   hospital_id                    String                           @db.Uuid
-  sex                            sex
+  /// 안경처방전으로 새로 등록한 환자는 비어 있을 수 있다 - 보호자가 앱에서 QR 을 연결할 때나 의사가 차트에서 채운다.
+  sex                            sex?
   ethnicity_id                   String                           @db.Uuid
   creator_id                     String?                          @db.Uuid
   email                          String?
   created_at                     DateTime                         @default(now()) @db.Timestamp(6)
   encrypted_registration_number  Bytes
   registration_number_hash       String
-  encrypted_date_of_birth        Bytes
+  /// 비어 있을 수 있다(sex 와 같은 이유).
+  encrypted_date_of_birth        Bytes?
   /// 병원 내부 메모(특이 환자 등). 암호화해 저장하고, 없으면 비어 있다.
   encrypted_memo                 Bytes?
   measurement                    measurement[]

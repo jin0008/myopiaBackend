@@ -6,7 +6,7 @@ import {
   validateRequestBody,
 } from "../lib/middlewares";
 import zod from "zod";
-import { decryptSymmetric } from "../services/encrpytion";
+import { decryptSymmetric, decryptOptional } from "../services/encrpytion";
 import { compareHospitalNames, normalizeNameKo } from "../lib/hospitalName";
 import { auditContextFromRequest, writeAuditLog } from "../services/audit";
 import { getAuthSession } from "../lib/session";
@@ -252,9 +252,7 @@ router.get("/:hospital_id/measurement", siteAdminRequired, async (req, res) => {
       Promise.all(
         result.map(async (patient) => ({
           ...patient,
-          date_of_birth: await decryptSymmetric(
-            patient.encrypted_date_of_birth,
-          ),
+          date_of_birth: await decryptOptional(patient.encrypted_date_of_birth),
           registration_number: await decryptSymmetric(
             patient.encrypted_registration_number,
           ),

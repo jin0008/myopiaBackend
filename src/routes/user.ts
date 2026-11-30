@@ -6,7 +6,7 @@ import { linkAttemptLimiter } from "../lib/security";
 import { CONSENT_VERSION } from "../lib/consent";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
 import { hashRegistrationNumber } from "../lib/hash";
-import { decryptSymmetric } from "../services/encrpytion";
+import { decryptSymmetric, decryptOptional } from "../services/encrpytion";
 
 const router = express.Router();
 router.use(loginRequired);
@@ -27,9 +27,7 @@ router.get("/patient", async (req, res) => {
         patients.map(async (patient) => {
           return {
             ...patient,
-            date_of_birth: await decryptSymmetric(
-              patient.encrypted_date_of_birth,
-            ),
+            date_of_birth: await decryptOptional(patient.encrypted_date_of_birth),
             registration_number: await decryptSymmetric(
               patient.encrypted_registration_number,
             ),
@@ -71,7 +69,7 @@ router.post(
       return;
     }
 
-    const dateOfBirth = await decryptSymmetric(patient.encrypted_date_of_birth);
+    const dateOfBirth = await decryptOptional(patient.encrypted_date_of_birth);
     if (dateOfBirth !== data.date_of_birth) {
       res.sendStatus(404);
       return;
