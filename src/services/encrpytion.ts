@@ -58,13 +58,47 @@ export async function encryptSymmetric(
     throw new Error("Encrypt: response corrupted in-transit");
   }
 
-  return Uint8Array.from(ciphertext);
+  const result = Uint8Array.from(ciphertext);
+  // 방금 암호화한 값은 곧 다시 읽히는 경우가 많다(저장 후 응답 등).
+  rememberDecrypted(Buffer.from(result).toString("base64"), Promise.resolve(plainTextBuffer.toString("utf-8")));
+  return result;
 }
 
-export async function decryptSymmetric(
+// KMS 는 호출마다 요금이 붙는다(11월 644만 건). 병원 환자 목록처럼 같은
+// 암호문을 매번 다시 푸는 경로가 대부분이라, 푼 결과를 메모리에 기억해 둔다.
+// 같은 암호문은 항상 같은 평문이므로 무효화가 필요 없다. 진행 중인 요청도
+// 같이 나눠 쓰려고 Promise 를 담고, 실패하면 지운다.
+// ponytail: 프로세스 메모리 LRU, 서버 여러 대로 늘리면 각자 따로 채워진다.
+const DECRYPT_CACHE_MAX = 20_000;
+const decryptCache = new Map<string, Promise<string>>();
+
+function rememberDecrypted(key: string, value: Promise<string>): void {
+  decryptCache.delete(key);
+  decryptCache.set(key, value);
+  if (decryptCache.size > DECRYPT_CACHE_MAX) {
+    decryptCache.delete(decryptCache.keys().next().value!);
+  }
+}
+
+export function decryptSymmetric(
   ciphertext: Uint8Array | Buffer | string,
 ): Promise<string> {
   const ciphertextBuffer = Buffer.from(ciphertext);
+  const key = ciphertextBuffer.toString("base64");
+  const cached = decryptCache.get(key);
+  if (cached) {
+    rememberDecrypted(key, cached);
+    return cached;
+  }
+  const pending = decryptWithKms(ciphertextBuffer);
+  rememberDecrypted(key, pending);
+  pending.catch(() => {
+    if (decryptCache.get(key) === pending) decryptCache.delete(key);
+  });
+  return pending;
+}
+
+async function decryptWithKms(ciphertextBuffer: Buffer): Promise<string> {
   const ciphertextCrc32c = crc32c().calculate(ciphertextBuffer);
 
   const [decryptResponse] = await client.decrypt({
