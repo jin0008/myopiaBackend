@@ -295,7 +295,7 @@ router.post("/2fa/setup/confirm", async (req, res) => {
     res.status(409).json({ message: "Start the setup again." });
     return;
   }
-  const secret = await decryptSymmetric(user.totp_pending_secret);
+  const secret = await decryptSymmetric(user.totp_pending_secret, { cache: false });
   const step = verifyTotp(secret, code, null);
   if (step == null) {
     res.status(401).json({ message: "The code is not correct. Check the time on your phone and try again." });
@@ -363,7 +363,7 @@ router.post("/2fa/verify", async (req, res) => {
   let ok = false;
   let backupCodesLeft: number | null = null;
   if (/^\d{6}$/.test(code.replace(/\s/g, ""))) {
-    const secret = await decryptSymmetric(user.totp_secret);
+    const secret = await decryptSymmetric(user.totp_secret, { cache: false });
     const step = verifyTotp(secret, code.replace(/\s/g, ""), user.totp_last_step);
     if (step != null) {
       const n = await prisma.$executeRaw`
