@@ -51,7 +51,8 @@ const optionalText = zod.preprocess(
 );
 
 const createSchema = zod.object({
-  title: zod.string().min(1, "제목을 적어 주세요."),
+  // 이미지에 글이 이미 들어간 배너가 있다. 비우면 "" 로 둔다 (칸이 NOT NULL).
+  title: zod.string().trim().default(""),
   subtitle: optionalText,
   badge_text: optionalText,
   image_url: zod.string().url("이미지를 올리거나 이미지 주소를 적어 주세요."),
