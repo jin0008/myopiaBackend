@@ -622,11 +622,13 @@ model expert_column {
 
 model ad_banner {
   id         String    @id(map: "ad_banner_pk") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  admin_name String    @default("")
   title      String
   subtitle   String?
   badge_text String?
   image_url  String
   link_url   String
+  is_ad      Boolean   @default(false)
   placement  String    @default("home")
   sort_order Int       @default(0)
   active     Boolean   @default(true)
