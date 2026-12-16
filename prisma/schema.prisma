@@ -629,6 +629,8 @@ model ad_banner {
   image_url  String
   link_url   String
   is_ad      Boolean   @default(false)
+  /// 커뮤니티 배너 모양. null = 그림 비율로 자동, "wide" = 전체 배너, "compact" = 작은 카드.
+  layout     String?
   placement  String    @default("home")
   sort_order Int       @default(0)
   active     Boolean   @default(true)

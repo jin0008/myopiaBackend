@@ -5908,6 +5908,7 @@ router.get("/banners", async (req, res) => {
       subtitle: b.subtitle,
       badgeText: b.badge_text,
       isAd: b.is_ad,
+      layout: b.layout,
       imageUrl: b.image_url,
       linkUrl: b.link_url,
     })),
