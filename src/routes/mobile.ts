@@ -5891,10 +5891,16 @@ router.get("/banners", async (req, res) => {
     typeof req.query.placement === "string" && req.query.placement.trim() !== ""
       ? req.query.placement.trim()
       : "home";
+  // 커뮤니티 배너를 전체 폭으로 그릴 줄 아는 앱은 wide=1 을 붙인다(myodoc #228).
+  // 그 전 앱은 모든 배너를 64px 썸네일 카드로 그려 가로 그림이 깨져 보이므로,
+  // 운영자가 '작은 카드'로 정한 것만 준다. 자동은 그림 비율을 봐야 알 수 있어
+  // 서버가 판단할 수 없다 - 예전 앱에는 보내지 않는다.
+  const oldCommunityClient = placement === "community" && req.query.wide !== "1";
   const now = new Date();
   const rows = await prisma.ad_banner.findMany({
     where: {
       placement,
+      ...(oldCommunityClient && { layout: "compact" }),
       active: true,
       OR: [{ start_at: null }, { start_at: { lte: now } }],
       AND: [{ OR: [{ end_at: null }, { end_at: { gte: now } }] }],
