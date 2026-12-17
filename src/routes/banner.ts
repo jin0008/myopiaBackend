@@ -63,6 +63,11 @@ const createSchema = zod.object({
   sort_order: zod.number().int().optional(),
   active: zod.boolean().optional(),
   is_ad: zod.boolean().optional(),
+  // 비우면(null) 앱이 그림 비율을 보고 고른다. 화면은 "자동"을 "" 로 보낸다.
+  layout: zod.preprocess(
+    (v) => (v === "" ? null : v),
+    zod.enum(["wide", "compact"]).nullable().optional(),
+  ),
   // 날짜도 비우면 "" 로 온다.
   start_at: zod.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? null : v),
@@ -152,6 +157,7 @@ router.post("/", siteAdminRequired, async (req, res) => {
       sort_order: d.sort_order ?? 0,
       active: d.active ?? true,
       is_ad: d.is_ad ?? false,
+      layout: d.layout ?? null,
       start_at: d.start_at ? new Date(d.start_at) : null,
       end_at: d.end_at ? new Date(d.end_at) : null,
       created_by: req.authSession!.user_id,
