@@ -1,5 +1,5 @@
 import express from "express";
-import { isRxPilot } from "../lib/rxPilot";
+import { isAxialImportPilot, isRxPilot } from "../lib/rxPilot";
 import { lockedMessage, lockedMinutesLeft, noteLoginFailure } from "../lib/loginLock";
 import bcrypt from "bcrypt";
 import prisma from "../lib/prisma";
@@ -581,7 +581,12 @@ router.get("/user", loginRequired, async (req, res) => {
   );
   const needs_consent = requiredTypes.some((t) => !agreedSet.has(t));
 
-  res.json({ ...data, needs_consent, rx_pilot: isRxPilot(data) });
+  res.json({
+    ...data,
+    needs_consent,
+    rx_pilot: isRxPilot(data),
+    axial_import: isAxialImportPilot(data),
+  });
 });
 
 /**

@@ -10,8 +10,20 @@ import { getAuthSession } from "./session";
  * 바꾼 뒤엔 백엔드 재시작만 하면 된다(웹 다시 빌드 필요 없음).
  */
 export function isRxPilot(user: { email: string | null } | null): boolean {
+  return isPilot("RX_PILOT_EMAILS", user);
+}
+
+/**
+ * 안축장 결과 자동 입력(myopiamanage 환자 목록 위 패널) 먼저 보여 줄 사람.
+ * 규칙은 RX_PILOT_EMAILS 와 같다(쉼표 목록 / "*" / 비면 아무도).
+ */
+export function isAxialImportPilot(user: { email: string | null } | null): boolean {
+  return isPilot("AXIAL_IMPORT_EMAILS", user);
+}
+
+function isPilot(envName: string, user: { email: string | null } | null): boolean {
   if (!user) return false;
-  const raw = (process.env.RX_PILOT_EMAILS ?? "").trim();
+  const raw = (process.env[envName] ?? "").trim();
   if (raw === "*") return true;
   const allow = raw.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
   return !!user.email && allow.includes(user.email.toLowerCase());
