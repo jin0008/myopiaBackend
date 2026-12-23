@@ -627,7 +627,8 @@ router.get("/:patientId", loginRequired, async (req, res) => {
 const postPatientSchema = zod.object({
   registration_number: zod.string(),
   date_of_birth: zod.string().date(),
-  sex: zod.nativeEnum(sex),
+  // 안축장 결과지 자동 입력에서 성별을 못 읽으면 비워 등록한다(나중에 수정에서 채움).
+  sex: zod.nativeEnum(sex).optional(),
   ethnicity_id: zod.string().uuid(),
   email: zod.string().email().optional(),
 });
@@ -643,7 +644,7 @@ router.post(
 
     const created = await prisma.patient.create({
       data: {
-        sex: data.sex,
+        sex: data.sex ?? null,
         ethnicity_id: data.ethnicity_id,
         email: data.email,
         encrypted_registration_number: await encryptSymmetric(
