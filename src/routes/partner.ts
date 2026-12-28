@@ -1994,7 +1994,15 @@ router.get("/promotions/availability", partnerRequired, async (req, res) => {
   // 안내가 어긋난다.
   const me = await linkedFacility(req.partner!.sub);
   if (me == null) {
-    res.json({ monthly: 0, regionName: null, nearby: 0, full: false, nextFreeOn: null });
+    // 인증 전이어도 값은 보여 준다. 0 을 보내면 화면에 "0원"이 떠서 무료로
+    // 읽힌다(파일럿 업체가 짚었다). 업종은 가입할 때 정해지니 값도 정해져
+    // 있다. 결제는 그대로 막힌다 - accountMonthly 는 묶인 업체로만 셈한다.
+    const acc = await prisma.hospital_account.findUnique({
+      where: { id: req.partner!.sub },
+      select: { business_kind: true },
+    });
+    const monthly = monthlyAmount(acc?.business_kind === "optical" ? "optical" : "eye");
+    res.json({ monthly, regionName: null, nearby: 0, full: false, nextFreeOn: null });
     return;
   }
   const monthly = monthlyAmount(me.kind);
