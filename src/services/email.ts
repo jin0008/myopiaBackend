@@ -67,7 +67,8 @@ const ADMIN_ALERT_TO = (process.env.ADMIN_ALERT_EMAIL || "myodoc@idx.ai.kr")
   .filter((v) => v !== "");
 
 /** 관리자 페이지 주소. 알림 메일에서 바로 처리하러 가게 링크를 단다. */
-export const ADMIN_URL = (process.env.PARTNER_ORIGIN ?? "https://myopiamanage.org") + "/admin";
+export const PARTNER_ORIGIN = process.env.PARTNER_ORIGIN ?? "https://myopiamanage.org";
+export const ADMIN_URL = PARTNER_ORIGIN + "/admin";
 
 /**
  * 운영자에게 알린다. 기다리지 않는다.

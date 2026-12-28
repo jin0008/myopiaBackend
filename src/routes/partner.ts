@@ -30,7 +30,7 @@ import {
   verifyCode,
   VerificationError,
 } from "../services/emailVerification";
-import { ADMIN_URL, alertAdmin, escapeHtml } from "../services/email";
+import { ADMIN_URL, PARTNER_ORIGIN, alertAdmin, escapeHtml, isEmailConfigured, sendEmail } from "../services/email";
 
 const router = express.Router();
 
@@ -716,6 +716,64 @@ router.put("/accounts/:id/facility", siteAdminRequired, async (req, res) => {
 });
 
 /**
+ * POST /partner/accounts/:id/verification-reminder — 업체 인증 안내 메일.
+ *
+ * 가입만 하고 인증 신청을 내지 않은 업체가 있다. 예전 가입 완료 문구가
+ * "연락드립니다"여서 연락을 기다리는 곳이 많다. 운영자가 골라서 보낸다 -
+ * 자동으로 돌리면 오래된 계정 전부에 한꺼번에 나간다.
+ *
+ * 메일을 기다린다. 운영자가 눌렀는데 안 나갔으면 알아야 한다.
+ */
+router.post("/accounts/:id/verification-reminder", siteAdminRequired, async (req, res) => {
+  const id = String(req.params.id);
+  const account = await prisma.hospital_account.findUnique({ where: { id } });
+  if (account == null) {
+    res.sendStatus(404);
+    return;
+  }
+  if (account.facility_key != null) {
+    res.status(409).json({ message: "이미 인증된 업체입니다." });
+    return;
+  }
+  const pending = await prisma.facility_verification.count({
+    where: { account_id: id, status: "pending" },
+  });
+  if (pending > 0) {
+    res.status(409).json({ message: "이미 인증 신청이 들어와 있습니다. 인증 심사에서 처리해 주세요." });
+    return;
+  }
+  if (!isEmailConfigured()) {
+    res.status(503).json({ message: "메일 서버가 설정되지 않아 보낼 수 없습니다." });
+    return;
+  }
+
+  const optical = account.business_kind === "optical";
+  const loginUrl = PARTNER_ORIGIN + "/partner/login";
+  await sendEmail(
+    [account.email],
+    "[마이오닥] 업체 인증을 신청해 주세요",
+    `<p>${escapeHtml(account.contact_name)}님, 안녕하세요. 마이오닥입니다.</p>
+     <p>${escapeHtml(account.hospital_name)} 파트너 가입이 완료되었습니다.
+        다음 단계로 <b>업체 인증</b>을 신청해 주셔야 ${
+          optical ? "프리미엄 노출을 신청하실 수 있습니다" : "병원 프로필이 앱에 노출됩니다"
+        }.</p>
+     <ol>
+       <li>파트너 페이지에 로그인합니다.</li>
+       <li>'업체 인증하러 가기'를 누릅니다.</li>
+       <li>내 ${optical ? "안경원" : "병원"}을 찾고 ${
+         optical
+           ? "안경업소 개설등록증 또는 사업자등록증"
+           : "의료기관 개설신고증명서 또는 사업자등록증"
+       }을 올립니다.</li>
+       <li>'인증 신청'을 누르면 확인 후 승인해 드립니다.</li>
+     </ol>
+     <p><a href="${loginUrl}">파트너 페이지 로그인하기</a></p>
+     <p style="color:#6b7280">올리신 서류는 운영자만 열람하며, 확인 외의 용도로 쓰이지 않습니다.</p>`,
+  );
+  res.sendStatus(204);
+});
+
+/**
  * PATCH /partner/accounts/:id/brands — 취급 브랜드를 고친다.
  *
  * 인증 심사에서 한 번 정하면 그만이었다. 그런데 안경원이 나중에 다른
@@ -1244,7 +1302,7 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
     res.status(400).json({
       error: "review note required",
       code: "review_note_required",
-      message: "반려 사유를 적어 주세요. 파트너에게 그대로 보입니다.",
+      message: "반려 사유를 적어 주세요. 파트너 화면과 메일에 그대로 나갑니다.",
     });
     return;
   }
@@ -1294,6 +1352,7 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
       },
     });
     res.json({ id, status: "rejected" });
+    void notifyReviewResult(row.account_id, row.kind, row.facility_name, "rejected", parsed.data.reviewNote);
     return;
   }
 
@@ -1355,7 +1414,53 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
     throw e;
   }
   res.json({ id, status: "approved" });
+  void notifyReviewResult(row.account_id, row.kind, row.facility_name, "approved");
 });
+
+/**
+ * 심사 결과를 업체에 알린다. 기다리지 않는다.
+ *
+ * 알리지 않으면 업체는 "심사 중"을 보고 나가 다시 들어오지 않는다. 승인된
+ * 줄도, 반려 사유도 모른 채 멈춘다. 심사는 이미 DB 에 들어갔으니 메일이
+ * 실패해도 되돌리지 않는다 - 파트너 화면에서 결과가 보인다.
+ */
+async function notifyReviewResult(
+  accountId: string,
+  kind: string,
+  facilityName: string,
+  result: "approved" | "rejected",
+  reviewNote?: string,
+): Promise<void> {
+  try {
+    const account = await prisma.hospital_account.findUnique({ where: { id: accountId } });
+    if (account == null) return;
+    const e = escapeHtml;
+    const optical = kind === "optical";
+    const greet = `<p>${e(account.contact_name)}님, 안녕하세요. 마이오닥입니다.</p>`;
+    if (result === "approved") {
+      await sendEmail(
+        [account.email],
+        "[마이오닥] 업체 인증이 승인되었습니다",
+        `${greet}
+         <p><b>${e(facilityName)}</b> 업체 인증이 승인되었습니다.</p>
+         <p>${optical ? "이제 파트너 페이지에서 프리미엄 노출을 신청하실 수 있습니다." : "병원 프로필이 앱에 노출됩니다. 파트너 페이지에서 프로필을 확인해 주세요."}</p>
+         <p><a href="${PARTNER_ORIGIN}/partner/login">파트너 페이지 로그인하기</a></p>`,
+      );
+    } else {
+      await sendEmail(
+        [account.email],
+        "[마이오닥] 업체 인증 신청이 반려되었습니다",
+        `${greet}
+         <p><b>${e(facilityName)}</b> 업체 인증 신청이 반려되었습니다.</p>
+         <p><b>반려 사유</b><br/>${e(reviewNote ?? "")}</p>
+         <p>사유를 확인하신 뒤 파트너 페이지의 '업체 인증'에서 다시 신청하실 수 있습니다.</p>
+         <p><a href="${PARTNER_ORIGIN}/partner/login">파트너 페이지 로그인하기</a></p>`,
+      );
+    }
+  } catch (err) {
+    console.error("심사 결과 메일 실패", err);
+  }
+}
 
 
 /* ---- 광고 문의 (가입한 파트너) -------------------------------------------
