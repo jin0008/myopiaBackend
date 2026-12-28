@@ -1302,7 +1302,7 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
     res.status(400).json({
       error: "review note required",
       code: "review_note_required",
-      message: "반려 사유를 적어 주세요. 파트너에게 그대로 보입니다.",
+      message: "반려 사유를 적어 주세요. 파트너 화면과 메일에 그대로 나갑니다.",
     });
     return;
   }
@@ -1352,6 +1352,7 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
       },
     });
     res.json({ id, status: "rejected" });
+    void notifyReviewResult(row.account_id, row.kind, row.facility_name, "rejected", parsed.data.reviewNote);
     return;
   }
 
@@ -1413,7 +1414,53 @@ router.post("/verifications/:id/review", siteAdminRequired, async (req, res) => 
     throw e;
   }
   res.json({ id, status: "approved" });
+  void notifyReviewResult(row.account_id, row.kind, row.facility_name, "approved");
 });
+
+/**
+ * 심사 결과를 업체에 알린다. 기다리지 않는다.
+ *
+ * 알리지 않으면 업체는 "심사 중"을 보고 나가 다시 들어오지 않는다. 승인된
+ * 줄도, 반려 사유도 모른 채 멈춘다. 심사는 이미 DB 에 들어갔으니 메일이
+ * 실패해도 되돌리지 않는다 - 파트너 화면에서 결과가 보인다.
+ */
+async function notifyReviewResult(
+  accountId: string,
+  kind: string,
+  facilityName: string,
+  result: "approved" | "rejected",
+  reviewNote?: string,
+): Promise<void> {
+  try {
+    const account = await prisma.hospital_account.findUnique({ where: { id: accountId } });
+    if (account == null) return;
+    const e = escapeHtml;
+    const optical = kind === "optical";
+    const greet = `<p>${e(account.contact_name)}님, 안녕하세요. 마이오닥입니다.</p>`;
+    if (result === "approved") {
+      await sendEmail(
+        [account.email],
+        "[마이오닥] 업체 인증이 승인되었습니다",
+        `${greet}
+         <p><b>${e(facilityName)}</b> 업체 인증이 승인되었습니다.</p>
+         <p>${optical ? "이제 파트너 페이지에서 프리미엄 노출을 신청하실 수 있습니다." : "병원 프로필이 앱에 노출됩니다. 파트너 페이지에서 프로필을 확인해 주세요."}</p>
+         <p><a href="${PARTNER_ORIGIN}/partner/login">파트너 페이지 로그인하기</a></p>`,
+      );
+    } else {
+      await sendEmail(
+        [account.email],
+        "[마이오닥] 업체 인증 신청이 반려되었습니다",
+        `${greet}
+         <p><b>${e(facilityName)}</b> 업체 인증 신청이 반려되었습니다.</p>
+         <p><b>반려 사유</b><br/>${e(reviewNote ?? "")}</p>
+         <p>사유를 확인하신 뒤 파트너 페이지의 '업체 인증'에서 다시 신청하실 수 있습니다.</p>
+         <p><a href="${PARTNER_ORIGIN}/partner/login">파트너 페이지 로그인하기</a></p>`,
+      );
+    }
+  } catch (err) {
+    console.error("심사 결과 메일 실패", err);
+  }
+}
 
 
 /* ---- 광고 문의 (가입한 파트너) -------------------------------------------
