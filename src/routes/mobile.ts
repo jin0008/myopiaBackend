@@ -40,7 +40,7 @@ import {
   VerificationError,
 } from "../services/emailVerification";
 import { decryptOptional, decryptSymmetric, encryptSymmetric } from "../services/encrpytion";
-import { hashRegistrationNumber } from "../lib/hash";
+import { findPatientByRegistrationNumber } from "../lib/hash";
 import { authorBlockFilter } from "../lib/blocks";
 import { notify } from "../lib/notify";
 import { hotScore, popularSince } from "../lib/ranking";
@@ -2782,15 +2782,7 @@ router.post(
     }
 
     // Find patient by (hospital_id, registration_number_hash).
-    const regHash = hashRegistrationNumber(body.registrationNumber.trim());
-    const patient = await prisma.patient.findUnique({
-      where: {
-        registration_number_hash_hospital_id: {
-          registration_number_hash: regHash,
-          hospital_id: hospital.id,
-        },
-      },
-    });
+    const patient = await findPatientByRegistrationNumber(hospital.id, body.registrationNumber);
     if (patient == null) {
       res.status(404).json({
         error: "registration number not found at this hospital",

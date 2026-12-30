@@ -5,7 +5,7 @@ import { loginRequired, validateRequestBody } from "../lib/middlewares";
 import { linkAttemptLimiter } from "../lib/security";
 import { CONSENT_VERSION } from "../lib/consent";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
-import { hashRegistrationNumber } from "../lib/hash";
+import { findPatientByRegistrationNumber } from "../lib/hash";
 import { decryptSymmetric, decryptOptional } from "../services/encrpytion";
 
 const router = express.Router();
@@ -53,16 +53,7 @@ router.post(
   async (req, res) => {
     const data = req.body;
 
-    const hash = hashRegistrationNumber(data.registration_number);
-
-    const patient = await prisma.patient.findUnique({
-      where: {
-        registration_number_hash_hospital_id: {
-          registration_number_hash: hash,
-          hospital_id: data.hospital_id,
-        },
-      },
-    });
+    const patient = await findPatientByRegistrationNumber(data.hospital_id, data.registration_number);
 
     if (patient == null) {
       res.sendStatus(404);
