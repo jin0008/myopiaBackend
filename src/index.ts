@@ -7,6 +7,7 @@ import cors from "cors";
 import helmet from "helmet";
 
 import adInquiryRoutes from "./routes/adInquiry";
+import contactInquiryRoutes from "./routes/contactInquiry";
 import appStatsRoutes from "./routes/appStats";
 import authRoutes from "./routes/auth";
 import healthcareProfessionalRoutes from "./routes/healthcare_professional";
@@ -115,6 +116,7 @@ app.use("/api/mobile/link-invites", lookupLimiter);
 // nginx 가 /api 접두사를 떼고 넘긴다(/api/mobile 만 예외). 다른 관리
 // 라우트들과 같이 루트에 둬야 브라우저의 /api/ad-inquiry 가 여기 닿는다.
 app.post("/ad-inquiry", inquiryLimiter);
+app.post("/api/mobile/inquiry", inquiryLimiter);
 // 가입한 파트너의 광고 문의도 같은 한도. 로그인했어도 계정 하나로 메일을 쏟을 수 있다.
 app.post("/partner/inquiry", inquiryLimiter);
 app.use("/partner/login", authLimiter);
@@ -156,6 +158,7 @@ app.use("/api/mobile", notificationRoutes);
 app.use("/api/mobile", searchRoutes);
 app.use("/api/mobile", pollRoutes);
 app.use("/api/mobile", communityUploadRoutes);
+app.use("/api/mobile", contactInquiryRoutes);
 app.use("/api/mobile", mobileRoutes);
 
 const prismaErrorHandler: ErrorRequestHandler = (err, req, res, next) => {

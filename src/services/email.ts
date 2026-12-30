@@ -61,7 +61,7 @@ export function escapeHtml(v: string): string {
 }
 
 /** 운영자 알림을 받는 주소들. 쉼표로 여러 개("a@x.kr,b@y.com"). 비우면 공용 주소. */
-const ADMIN_ALERT_TO = (process.env.ADMIN_ALERT_EMAIL || "myodoc@idx.ai.kr")
+export const ADMIN_ALERT_TO = (process.env.ADMIN_ALERT_EMAIL || "myodoc@idx.ai.kr")
   .split(",")
   .map((v) => v.trim())
   .filter((v) => v !== "");
